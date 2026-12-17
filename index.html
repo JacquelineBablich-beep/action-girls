@@ -39,6 +39,12 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .pill[aria-pressed=true]{background:var(--red);color:#fff}
 .pill .dot{position:absolute;top:7px;right:7px;width:8px;height:8px;border-radius:50%;background:var(--red)}
 .pill[aria-pressed=true] .dot{background:#fff}
+.st{display:inline-flex;align-items:center;gap:2px;margin-left:5px;font-size:13px;font-weight:800;color:var(--red);vertical-align:1px}
+.pill[aria-pressed=true] .st{color:#fff}
+.st svg{width:13px;height:13px}
+.streak{display:inline-flex;align-items:center;gap:6px;background:var(--tile);border-radius:999px;padding:6px 14px;font-weight:700;font-size:15px}
+.streak svg{width:18px;height:18px;color:var(--red)}
+.warn{font-size:15px;font-weight:600;color:var(--red);margin-top:-6px}
 .status{font-size:14px;color:var(--mute);text-align:center;margin:-6px 0 -4px;font-weight:600}
 </style>
 <header class="top">
@@ -211,9 +217,17 @@ let db=null, loaded=false, editing=null, G=null;
 const nm=p=>names[PIDS.indexOf(p)]||p;
 const eid=(date,pid)=>date+'_'+pid;
 const entry=(date,pid)=>entries[eid(date,pid)];
+const FLAME='<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2c1 3.5-1.5 5.5-3 7.5C7.3 11.7 6 13.6 6 16a6 6 0 0 0 12 0c0-2.6-1.3-4.6-2.6-6 .1 1.6-.5 3-1.9 3.6.6-3.8-.6-8.4-1.5-11.6z"/></svg>';
+const addDays=(k,n)=>{const d=parse(k);d.setDate(d.getDate()+n);return key(d)};
+// a day counts for the streak if written on that day or the day after (Streak-Retter)
+function counts(date,pid){const e=entry(date,pid);if(!e)return false;if(!e.created)return true;return key(new Date(e.created))<=addDays(date,1)}
+function runFrom(start,test){let n=0,k=start;while(test(k)){n++;k=addDays(k,-1)}return n}
+function streak(pid){const t=todayKey();const f=k=>counts(k,pid);return f(t)?runFrom(t,f):runFrom(addDays(t,-1),f)}
+function groupStreak(){const t=todayKey();const f=k=>PIDS.every(p=>counts(k,p));return f(t)?runFrom(t,f):runFrom(addDays(t,-1),f)}
+function best(pid,year){const ds=Object.values(entries).filter(e=>e.pid===pid&&e.date.startsWith(year+'-')&&counts(e.date,pid)).map(e=>e.date).sort();let b=0,c=0,prev=null;for(const d of ds){c=prev&&addDays(prev,1)===d?c+1:1;b=Math.max(b,c);prev=d}return b}
 
 function renderPeople(){
-  $('people').innerHTML=PIDS.map(p=>`<button class="pill" data-p="${p}" aria-pressed="${p===sel}">${esc(nm(p))}${entry(cur,p)?'<span class="dot" aria-label="hat ein Highlight"></span>':''}</button>`).join('');
+  $('people').innerHTML=PIDS.map(p=>`<button class="pill" data-p="${p}" aria-pressed="${p===sel}">${esc(nm(p))}${(n=>n>0?`<span class="st" aria-label="${n} Tage Serie">${FLAME}${n}</span>`:'')(streak(p))}${entry(cur,p)?'<span class="dot" aria-label="hat ein Highlight"></span>':''}</button>`).join('');
 }
 function renderDate(){
   const d=parse(cur);
@@ -227,7 +241,10 @@ function renderStatus(){
   if(!db){$('status').textContent=loaded?'':'Lädt …';return}
   const n=PIDS.filter(p=>entry(cur,p)).length;
   const isT=cur===todayKey();
-  $('status').textContent=n===5?(isT?'Alle 5 haben heute ihr Highlight! ✦':'Alle 5 haben ihr Highlight festgehalten ✦'):`${n} von 5 ${isT?'haben heute ihr Highlight':'haben an diesem Tag ein Highlight'}`;
+  let msg=n===5?(isT?'Alle 5 haben heute ihr Highlight! ✦':'Alle 5 haben ihr Highlight festgehalten ✦'):`${n} von 5 ${isT?'haben heute ihr Highlight':'haben an diesem Tag ein Highlight'}`;
+  const g=groupStreak();
+  if(isT&&g>=2)msg+=` · Gruppen-Serie: ${g} Tage`;
+  $('status').textContent=msg;
 }
 function renderCard(){
   const c=$('card'), e=entry(cur,sel), mine=sel===me, isT=cur===todayKey();
@@ -239,6 +256,16 @@ function renderCard(){
     c.innerHTML=`<div class="hi">Hallo ${esc(nm(sel))}!</div><h1>${isT?'Was war heute das Beste des Tages?':'Was war das Beste an diesem '+WD_LONG[d.getDay()]+'?'}</h1><button class="cta" id="editBtn">${isT?'Erinnerung festhalten':'Tag nachtragen'}</button>`;
   }else{
     c.innerHTML=`<div class="hi">${esc(nm(sel))}</div><div class="empty">${isT?'hat heute noch nichts festgehalten.':'hat für diesen Tag nichts festgehalten.'}</div>`;
+  }
+  if(isT){
+    const n=streak(sel), done=counts(cur,sel);
+    const who=mine?'Deine Serie':esc(nm(sel))+'s Serie';
+    let extra='';
+    if(n>0)extra=`<div class="streak">${FLAME}${who}: ${n} ${n===1?'Tag':'Tage'}</div>`;
+    if(mine&&n>0&&!done)extra+=`<div class="warn">Schreib heute noch dein Highlight, sonst ist die Serie weg!</div>`;
+    if(extra)c.insertAdjacentHTML('beforeend',extra);
+  }else if(sel===me&&!entry(cur,me)&&cur===addDays(todayKey(),-1)){
+    c.insertAdjacentHTML('beforeend','<div class="warn">Gestern nachtragen rettet deine Serie!</div>');
   }
   const b=$('editBtn'); if(b) b.onclick=openEditor;
 }
@@ -261,7 +288,7 @@ async function save(){
   const id=eid(editing.date,me);
   $('edSave').disabled=true;
   try{
-    if(t){await db.doc('entries/'+id).set({date:editing.date,pid:me,text:t,updated:Date.now()});entries[id]={date:editing.date,pid:me,text:t}}
+    if(t){const created=entries[id]?.created||Date.now();await db.doc('entries/'+id).set({date:editing.date,pid:me,text:t,created,updated:Date.now()});entries[id]={date:editing.date,pid:me,text:t,created}}
     else{await db.doc('entries/'+id).delete();delete entries[id]}
     closeEditor();render();
   }catch(err){toastErr('Speichern hat nicht geklappt. Bitte nochmal versuchen.')}
@@ -302,7 +329,7 @@ function openChron(){
 function renderChron(){
   const y=$('yearSel').value;
   const list=Object.values(entries).filter(e=>e.date.startsWith(y+'-'));
-  $('tally').innerHTML=PIDS.map(p=>`<div><b>${list.filter(e=>e.pid===p).length}</b><span>${esc(nm(p))}</span></div>`).join('');
+  $('tally').innerHTML=PIDS.map(p=>`<div><b>${list.filter(e=>e.pid===p).length}</b><span>${esc(nm(p))}</span><small style="display:block;font-size:12px;color:var(--mute);font-weight:600">Rekord: ${best(p,y)} Tage</small></div>`).join('');
   const dates=[...new Set(list.map(e=>e.date))].sort();
   if(!dates.length){$('tableBox').innerHTML=`<div class="none">Für ${esc(y)} gibt es noch keine Highlights.</div>`;return}
   let lastM=-1,rows='';
@@ -365,7 +392,7 @@ async function connect(){
     F.onSnapshot(F.collection(fdb,'groups',G,'entries'),snap=>{
       clearTimeout(timer);loaded=true;
       const next={};
-      snap.docs.forEach(s=>{const v=s.data();if(v&&typeof v.date==='string'&&PIDS.includes(v.pid)&&typeof v.text==='string')next[eid(v.date,v.pid)]={date:v.date,pid:v.pid,text:v.text}});
+      snap.docs.forEach(s=>{const v=s.data();if(v&&typeof v.date==='string'&&PIDS.includes(v.pid)&&typeof v.text==='string')next[eid(v.date,v.pid)]={date:v.date,pid:v.pid,text:v.text,created:typeof v.created==='number'?v.created:(typeof v.updated==='number'?v.updated:0)}});
       entries=next;render();if($('chron').classList.contains('open'))renderChron();
     },err=>{clearTimeout(timer);loaded=true;$('status').textContent='Highlights konnten nicht geladen werden. Stimmt der Gruppen-Code?'});
   }catch(e){clearTimeout(timer);loaded=true;$('status').textContent='Verbindung klappt gerade nicht – bitte später nochmal öffnen.'}
